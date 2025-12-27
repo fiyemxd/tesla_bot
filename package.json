@@ -1,0 +1,36 @@
+{
+  "name": "tesla-bot",
+  "version": "1.0.0",
+  "description": "Ethical Tesla vehicle order availability monitoring bot",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js",
+    "check": "node checker.js",
+    "test-telegram": "node test-telegram.js",
+    "test-checker": "node test-checker.js",
+    "test-flow": "node test-full-flow.js",
+    "pm2:start": "pm2 start ecosystem.config.cjs",
+    "pm2:stop": "pm2 stop tesla-bot",
+    "pm2:restart": "pm2 restart tesla-bot",
+    "pm2:logs": "pm2 logs tesla-bot",
+    "pm2:status": "pm2 status",
+    "pm2:monit": "pm2 monit",
+    "pm2:delete": "pm2 delete tesla-bot"
+  },
+  "keywords": [
+    "tesla",
+    "monitoring",
+    "bot",
+    "playwright"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "playwright": "^1.40.0",
+    "node-cron": "^3.0.3",
+    "dotenv": "^16.3.1",
+    "node-telegram-bot-api": "^0.64.0"
+  }
+}
+
