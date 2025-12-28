@@ -1,7 +1,7 @@
 import cron from 'node-cron';
 import { checkTeslaAvailability } from './checker.js';
 import { loadState, saveState, hasStateChanged } from './stateStore.js';
-import { sendNotification, sendDailyStats } from './notifier.js';
+import { sendNotification, sendHealthCheckNotification } from './notifier.js';
 
 let isRunning = false;
 let stats = {
@@ -11,7 +11,8 @@ let stats = {
   notificationsSent: 0,
   lastCheckTime: null,
   lastCheckDuration: null,
-  startTime: new Date().toISOString()
+  startTime: new Date().toISOString(),
+  totalCheckDuration: 0 // Ortalama hesaplama için toplam süre
 };
 
 /**
@@ -20,7 +21,7 @@ let stats = {
 /**
  * Health check ve istatistikleri yazdırır
  */
-function logHealthCheck() {
+export function logHealthCheck() {
   const uptime = Math.floor((new Date() - new Date(stats.startTime)) / 1000 / 60); // dakika
   const successRate = stats.totalChecks > 0 
     ? ((stats.successfulChecks / stats.totalChecks) * 100).toFixed(2) 
@@ -75,6 +76,7 @@ async function runCheck() {
     stats.successfulChecks++;
     stats.lastCheckTime = new Date().toISOString();
     stats.lastCheckDuration = checkDuration;
+    stats.totalCheckDuration += checkDuration; // Ortalama hesaplama için toplam süreyi güncelle
     
     // Eğer UNAVAILABLE → AVAILABLE geçişi varsa bildirim gönder
     if (stateChanged) {
@@ -144,22 +146,25 @@ export function startScheduler(cronExpression = '*/5 * * * *') {
     runCheck();
   });
   
-  // Her 1 saatte bir health check logla
-  cron.schedule('0 * * * *', () => {
+  // Her gün saat 20:00'de health check logla ve Telegram'a gönder (günlük istatistikler dahil)
+  const heartbeatTime = process.env.HEARTBEAT_TIME || '20:00';
+  const [heartbeatHour, heartbeatMinute] = heartbeatTime.split(':');
+  cron.schedule(`${heartbeatMinute} ${heartbeatHour} * * *`, async () => {
     logHealthCheck();
-  });
-  
-  // Gün sonunda (23:59) istatistikleri Telegram'a gönder
-  const dailyStatsTime = process.env.DAILY_STATS_TIME || '23:59';
-  const [hour, minute] = dailyStatsTime.split(':');
-  cron.schedule(`${minute} ${hour} * * *`, () => {
-    console.log(`[${new Date().toISOString()}] 📊 Günlük istatistikler hazırlanıyor...`);
-    sendDailyStatsNotification();
+    // Eğer HEARTBEAT_TELEGRAM=true ise, Telegram'a da gönder (günlük istatistikler dahil)
+    if (process.env.HEARTBEAT_TELEGRAM === 'true') {
+      console.log(`[${new Date().toISOString()}] 💓 Heartbeat & Günlük istatistik bildirimi Telegram'a gönderiliyor...`);
+      await sendHealthCheckNotification(stats);
+    }
   });
   
   console.log(`[${new Date().toISOString()}] Zamanlayıcı aktif. Bot çalışıyor...`);
-  console.log(`[${new Date().toISOString()}] Health check her saat başı loglanacak.`);
-  console.log(`[${new Date().toISOString()}] Günlük istatistikler ${dailyStatsTime} saatinde Telegram'a gönderilecek.`);
+  console.log(`[${new Date().toISOString()}] Health check her gün ${heartbeatTime} saatinde loglanacak.`);
+  if (process.env.HEARTBEAT_TELEGRAM === 'true') {
+    console.log(`[${new Date().toISOString()}] 💓 Heartbeat & Günlük istatistik bildirimleri Telegram'a gönderilecek (her gün ${heartbeatTime}).`);
+  } else {
+    console.log(`[${new Date().toISOString()}] 💓 Heartbeat bildirimleri sadece console'a yazılacak (Telegram için HEARTBEAT_TELEGRAM=true ayarlayın).`);
+  }
 }
 
 /**
