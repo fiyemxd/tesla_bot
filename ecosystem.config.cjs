@@ -38,6 +38,9 @@ module.exports = {
     min_uptime: '10s',
     max_restarts: 10,
     restart_delay: 4000,
+    // Exponential backoff - crash olursa restart delay'i artır
+    exp_backoff_restart_delay: 100,
+    max_restart_delay: 30000, // Maksimum 30 saniye
     // Graceful shutdown
     kill_timeout: 5000,
     wait_ready: false,

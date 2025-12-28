@@ -56,14 +56,41 @@ async function runCheck() {
   const checkStartTime = Date.now();
   stats.totalChecks++;
   
+  // Kontrol timeout'u (5 dakika - retry'ler dahil)
+  const CHECK_TIMEOUT = 5 * 60 * 1000; // 5 dakika
+  let checkTimeoutId = null;
+  
   try {
     console.log(`[${new Date().toISOString()}] Kontrol başlatılıyor...`);
     
-    // Mevcut durumu yükle
-    const oldState = await loadState();
+    // Timeout kontrolü - eğer kontrol çok uzun sürerse iptal et
+    const checkPromise = (async () => {
+      // Mevcut durumu yükle
+      const oldState = await loadState();
+      
+      // Tesla sayfasını kontrol et
+      const isAvailable = await checkTeslaAvailability();
+      return { oldState, isAvailable };
+    })();
     
-    // Tesla sayfasını kontrol et
-    const isAvailable = await checkTeslaAvailability();
+    const timeoutPromise = new Promise((_, reject) => {
+      checkTimeoutId = setTimeout(() => {
+        reject(new Error('Kontrol timeout: 5 dakika içinde tamamlanamadı'));
+      }, CHECK_TIMEOUT);
+    });
+    
+    let oldState, isAvailable;
+    try {
+      const result = await Promise.race([checkPromise, timeoutPromise]);
+      oldState = result.oldState;
+      isAvailable = result.isAvailable;
+    } finally {
+      // Timeout'u temizle
+      if (checkTimeoutId) {
+        clearTimeout(checkTimeoutId);
+        checkTimeoutId = null;
+      }
+    }
     
     // Durum değişikliğini kontrol et
     const stateChanged = hasStateChanged(isAvailable, oldState.available);
@@ -95,9 +122,21 @@ async function runCheck() {
     }
     
   } catch (error) {
+    // Timeout'u temizle
+    if (checkTimeoutId) {
+      clearTimeout(checkTimeoutId);
+      checkTimeoutId = null;
+    }
+    
     stats.failedChecks++;
     stats.lastCheckTime = new Date().toISOString();
-    console.error(`[${new Date().toISOString()}] HATA: Kontrol sırasında hata oluştu:`, error.message);
+    const errorMessage = error.message || 'Bilinmeyen hata';
+    console.error(`[${new Date().toISOString()}] HATA: Kontrol sırasında hata oluştu:`, errorMessage);
+    
+    // Eğer timeout hatası varsa, daha fazla bilgi ver
+    if (errorMessage.includes('timeout') || errorMessage.includes('Timeout')) {
+      console.error(`[${new Date().toISOString()}] UYARI: Kontrol timeout oldu. Bir sonraki kontrol zamanında tekrar denenecek.`);
+    }
   } finally {
     isRunning = false;
   }

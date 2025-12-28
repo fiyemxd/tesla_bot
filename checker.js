@@ -28,11 +28,17 @@ async function checkTeslaAvailabilityInternal(retryCount = 0) {
   let browser = null;
   
   try {
-    // Playwright browser başlat
-    browser = await chromium.launch({
-      headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox']
-    });
+    // Playwright browser başlat (timeout ile)
+    const BROWSER_LAUNCH_TIMEOUT = 30000; // 30 saniye
+    browser = await Promise.race([
+      chromium.launch({
+        headless: true,
+        args: ['--no-sandbox', '--disable-setuid-sandbox']
+      }),
+      new Promise((_, reject) => 
+        setTimeout(() => reject(new Error('Browser launch timeout')), BROWSER_LAUNCH_TIMEOUT)
+      )
+    ]);
     
     const context = await browser.newContext({
       userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -266,15 +272,17 @@ async function checkTeslaAvailabilityInternal(retryCount = 0) {
       }
     }
     
-    // Retry yapılabilir hatalar
-    const isRetryableError = 
+    // Retry yapılabilir hatalar (browser launch timeout retry edilmez)
+    const isBrowserLaunchTimeout = error.message.includes('Browser launch timeout');
+    const isRetryableError = !isBrowserLaunchTimeout && (
       error.message.includes('net::') ||
-      error.message.includes('timeout') ||
       error.message.includes('Navigation timeout') ||
       error.message.includes('ECONNREFUSED') ||
       error.message.includes('ETIMEDOUT') ||
       error.message.includes('ENOTFOUND') ||
-      error.name === 'TimeoutError';
+      error.name === 'TimeoutError' ||
+      (error.message.includes('timeout') && !error.message.includes('Browser launch'))
+    );
     
     if (isRetryableError && retryCount < MAX_RETRIES) {
       const nextRetry = retryCount + 1;
