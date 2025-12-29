@@ -45,12 +45,33 @@ startScheduler(CRON_EXPRESSION);
 
 // Graceful shutdown
 process.on('SIGINT', () => {
-  console.log(`\n[${new Date().toISOString()}] Bot durduruluyor...`);
+  console.log(`\n[${new Date().toISOString()}] Bot durduruluyor (SIGINT)...`);
   process.exit(0);
 });
 
 process.on('SIGTERM', () => {
-  console.log(`\n[${new Date().toISOString()}] Bot durduruluyor...`);
+  console.log(`\n[${new Date().toISOString()}] Bot durduruluyor (SIGTERM)...`);
   process.exit(0);
+});
+
+// SIGTRAP hatası için handler (Playwright browser crash'leri için)
+process.on('SIGTRAP', () => {
+  console.error(`\n[${new Date().toISOString()}] UYARI: SIGTRAP sinyali alındı. Bot yeniden başlatılacak...`);
+  // PM2 otomatik restart yapacak
+  process.exit(1);
+});
+
+// Uncaught exception handler
+process.on('uncaughtException', (error) => {
+  console.error(`\n[${new Date().toISOString()}] KRİTİK HATA (uncaughtException):`, error);
+  console.error(`[${new Date().toISOString()}] Stack trace:`, error.stack);
+  // PM2 otomatik restart yapacak
+  process.exit(1);
+});
+
+// Unhandled rejection handler
+process.on('unhandledRejection', (reason, promise) => {
+  console.error(`\n[${new Date().toISOString()}] UYARI (unhandledRejection):`, reason);
+  // Promise rejection'ları logla ama process'i sonlandırma (PM2 restart yapabilir)
 });
 

@@ -1,7 +1,7 @@
 import cron from 'node-cron';
 import { checkTeslaAvailability } from './checker.js';
 import { loadState, saveState, hasStateChanged } from './stateStore.js';
-import { sendNotification, sendHealthCheckNotification } from './notifier.js';
+import { sendNotification, sendHealthCheckNotification, sendDailyStats } from './notifier.js';
 
 let isRunning = false;
 let stats = {
@@ -189,11 +189,17 @@ export function startScheduler(cronExpression = '*/5 * * * *') {
   const heartbeatTime = process.env.HEARTBEAT_TIME || '20:00';
   const [heartbeatHour, heartbeatMinute] = heartbeatTime.split(':');
   cron.schedule(`${heartbeatMinute} ${heartbeatHour} * * *`, async () => {
-    logHealthCheck();
-    // Eğer HEARTBEAT_TELEGRAM=true ise, Telegram'a da gönder (günlük istatistikler dahil)
-    if (process.env.HEARTBEAT_TELEGRAM === 'true') {
-      console.log(`[${new Date().toISOString()}] 💓 Heartbeat & Günlük istatistik bildirimi Telegram'a gönderiliyor...`);
-      await sendHealthCheckNotification(stats);
+    try {
+      logHealthCheck();
+      // Eğer HEARTBEAT_TELEGRAM=true ise, Telegram'a günlük istatistikleri gönder
+      if (process.env.HEARTBEAT_TELEGRAM === 'true') {
+        console.log(`[${new Date().toISOString()}] 📊 Günlük istatistik bildirimi Telegram'a gönderiliyor...`);
+        await sendDailyStats(stats);
+      } else {
+        console.log(`[${new Date().toISOString()}] 💡 Günlük bildirim gönderilmedi (HEARTBEAT_TELEGRAM=false). Aktif etmek için .env dosyasına HEARTBEAT_TELEGRAM=true ekleyin.`);
+      }
+    } catch (error) {
+      console.error(`[${new Date().toISOString()}] HATA: Günlük bildirim gönderilirken hata oluştu:`, error.message);
     }
   });
   

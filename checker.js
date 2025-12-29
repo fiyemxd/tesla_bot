@@ -26,6 +26,8 @@ async function checkTeslaAvailabilityInternal(retryCount = 0) {
   const TIMEOUT = 30000; // 30 saniye timeout
   
   let browser = null;
+  let context = null;
+  let page = null;
   
   try {
     // Playwright browser başlat (timeout ile)
@@ -40,11 +42,11 @@ async function checkTeslaAvailabilityInternal(retryCount = 0) {
       )
     ]);
     
-    const context = await browser.newContext({
+    context = await browser.newContext({
       userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
     });
     
-    const page = await context.newPage();
+    page = await context.newPage();
     
     // Sayfayı yükle
     console.log(`[${new Date().toISOString()}] Tesla sayfası kontrol ediliyor: ${TESLA_ORDER_URL}`);
@@ -260,10 +262,48 @@ async function checkTeslaAvailabilityInternal(retryCount = 0) {
     const status = isAvailable ? 'AVAILABLE' : 'UNAVAILABLE';
     console.log(`[${new Date().toISOString()}] Kontrol tamamlandı. Durum: ${status}`);
     
+    // Başarılı durumda da kaynakları temizle
+    if (page) {
+      try {
+        await page.close();
+      } catch (closeError) {
+        // Page kapatma hatası önemsiz
+      }
+    }
+    if (context) {
+      try {
+        await context.close();
+      } catch (closeError) {
+        // Context kapatma hatası önemsiz
+      }
+    }
+    if (browser) {
+      try {
+        await browser.close();
+      } catch (closeError) {
+        // Browser kapatma hatası önemsiz
+      }
+    }
+    
     return isAvailable;
     
   } catch (error) {
-    // Browser'ı kapat
+    // Hata durumunda tüm kaynakları temizle
+    // Önce page, sonra context, sonra browser kapatılmalı
+    if (page) {
+      try {
+        await page.close();
+      } catch (closeError) {
+        // Page kapatma hatası önemsiz
+      }
+    }
+    if (context) {
+      try {
+        await context.close();
+      } catch (closeError) {
+        // Context kapatma hatası önemsiz
+      }
+    }
     if (browser) {
       try {
         await browser.close();
