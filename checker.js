@@ -30,20 +30,75 @@ async function checkTeslaAvailabilityInternal(retryCount = 0) {
   let page = null;
   
   try {
-    // Playwright browser başlat (timeout ile)
+    // Playwright browser başlat (timeout ile) - Bot tespitini engellemek için ayarlar
     const BROWSER_LAUNCH_TIMEOUT = 30000; // 30 saniye
     browser = await Promise.race([
       chromium.launch({
         headless: true,
-        args: ['--no-sandbox', '--disable-setuid-sandbox']
+        args: [
+          '--no-sandbox',
+          '--disable-setuid-sandbox',
+          '--disable-blink-features=AutomationControlled', // Bot tespitini azalt
+          '--disable-dev-shm-usage',
+          '--disable-web-security',
+          '--disable-features=IsolateOrigins,site-per-process'
+        ]
       }),
       new Promise((_, reject) => 
         setTimeout(() => reject(new Error('Browser launch timeout')), BROWSER_LAUNCH_TIMEOUT)
       )
     ]);
     
+    // Gerçekçi tarayıcı profili oluştur
     context = await browser.newContext({
-      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+      viewport: { width: 1920, height: 1080 },
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      locale: 'tr-TR',
+      timezoneId: 'Europe/Istanbul',
+      permissions: [],
+      extraHTTPHeaders: {
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+        'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
+        'Accept-Encoding': 'gzip, deflate, br',
+        'DNT': '1',
+        'Connection': 'keep-alive',
+        'Upgrade-Insecure-Requests': '1',
+        'Sec-Fetch-Dest': 'document',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'none',
+        'Sec-Fetch-User': '?1',
+        'Cache-Control': 'max-age=0'
+      }
+    });
+    
+    // Bot tespitini engellemek için webdriver property'sini gizle
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, 'webdriver', {
+        get: () => false,
+      });
+      
+      // Chrome runtime'ı ekle
+      window.chrome = {
+        runtime: {}
+      };
+      
+      // Permissions API'yi mock'la
+      const originalQuery = window.navigator.permissions.query;
+      window.navigator.permissions.query = (parameters) => (
+        parameters.name === 'notifications' ?
+          Promise.resolve({ state: Notification.permission }) :
+          originalQuery(parameters)
+      );
+      
+      // Plugins ekle
+      Object.defineProperty(navigator, 'plugins', {
+        get: () => [1, 2, 3, 4, 5],
+      });
+      
+      // Languages ekle
+      Object.defineProperty(navigator, 'languages', {
+        get: () => ['tr-TR', 'tr', 'en-US', 'en'],
+      });
     });
     
     page = await context.newPage();
@@ -51,18 +106,32 @@ async function checkTeslaAvailabilityInternal(retryCount = 0) {
     // Sayfayı yükle
     console.log(`[${new Date().toISOString()}] Tesla sayfası kontrol ediliyor: ${TESLA_ORDER_URL}`);
     await page.goto(TESLA_ORDER_URL, { 
-      waitUntil: 'networkidle',
+      waitUntil: 'domcontentloaded',
       timeout: TIMEOUT 
     });
+    
+    // Sayfanın yüklenmesini bekle
+    await page.waitForTimeout(3000);
+    
+    // Access Denied kontrolü
+    const pageTitle = await page.title();
+    const pageContent = await page.textContent('body').catch(() => '');
+    
+    if (pageTitle.toLowerCase().includes('access denied') || 
+        pageContent.toLowerCase().includes('access denied') ||
+        pageContent.toLowerCase().includes("you don't have permission")) {
+      console.error(`[${new Date().toISOString()}] HATA: Tesla sayfası 'Access Denied' hatası verdi. Bot tespit edildi.`);
+      throw new Error('Access Denied: Tesla bot koruması tarafından engellendi. Lütfen daha sonra tekrar deneyin veya farklı bir IP/konum kullanın.');
+    }
     
     // React uygulamasının render edilmesini bekle
     // coin-order class'ı sayfanın sipariş sayfası olduğunu gösterir
     try {
-      await page.waitForSelector('#root', { timeout: 10000 });
+      await page.waitForSelector('body', { timeout: 10000 });
       // React'in render etmesi için ek bekleme
       await page.waitForTimeout(5000);
     } catch (err) {
-      console.log(`[${new Date().toISOString()}] UYARI: Root element bulunamadı, devam ediliyor...`);
+      console.log(`[${new Date().toISOString()}] UYARI: Body element bulunamadı, devam ediliyor...`);
       await page.waitForTimeout(5000);
     }
     

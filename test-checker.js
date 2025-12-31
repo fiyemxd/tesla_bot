@@ -1,65 +1,201 @@
 import { chromium } from 'playwright';
-import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
-import { existsSync } from 'fs';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
 
 /**
- * test.html dosyasını kullanarak checker mantığını test eder
+ * Tesla Model 3 sayfası için checker mantığını test eder
  */
 async function testCheckerWithTestHTML() {
-  const TEST_HTML_PATH = join(__dirname, 'test.html');
-  
-  // test.html dosyasının varlığını kontrol et
-  if (!existsSync(TEST_HTML_PATH)) {
-    console.error(`[${new Date().toISOString()}] HATA: test.html dosyası bulunamadı: ${TEST_HTML_PATH}`);
-    process.exit(1);
-  }
-  
-  const TEST_HTML_URL = `file://${TEST_HTML_PATH.replace(/\\/g, '/')}`;
+  const TEST_URL = process.env.TESLA_ORDER_URL || `https://www.tesla.com/model3/design#overview`;
   const TIMEOUT = 30000;
   
   let browser = null;
+  let context = null;
+  let page = null;
   
   try {
-    console.log('====================================');
-    console.log('🧪 Checker Test - test.html');
-    console.log('====================================');
-    console.log(`[${new Date().toISOString()}] Test HTML dosyası: ${TEST_HTML_URL}`);
+    // Sayfa tipini belirle
+    const pageType = TEST_URL.includes('model3') ? 'Model 3' : 
+                     TEST_URL.includes('modely') ? 'Model Y' : 
+                     TEST_URL.includes('models') ? 'Model S' : 
+                     TEST_URL.includes('modelx') ? 'Model X' : 'Tesla';
     
-    // Playwright browser başlat
+    console.log('====================================');
+    console.log(`🧪 Checker Test - ${pageType} Sayfası`);
+    console.log('====================================');
+    console.log(`[${new Date().toISOString()}] Test URL: ${TEST_URL}`);
+    
+    // Playwright browser başlat - daha gerçekçi ayarlar
+    // Bulutta çalışırken headless: true olmalı (X server yok)
+    const isHeadless = process.env.HEADLESS !== 'false'; // Varsayılan: true
+    console.log(`[${new Date().toISOString()}] Headless mod: ${isHeadless ? '✅ Açık (bulut için uygun)' : '❌ Kapalı (lokal test için)'}`);
+    
     browser = await chromium.launch({
-      headless: false, // Test için görünür mod
-      args: ['--no-sandbox', '--disable-setuid-sandbox']
+      headless: isHeadless, // Bulutta true, lokal test için false olabilir
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-blink-features=AutomationControlled', // Bot tespitini azalt
+        '--disable-dev-shm-usage',
+        '--disable-web-security',
+        '--disable-features=IsolateOrigins,site-per-process'
+      ]
     });
     
-    const context = await browser.newContext({
-      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+    // Gerçekçi tarayıcı profili oluştur
+    context = await browser.newContext({
+      viewport: { width: 1920, height: 1080 },
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      locale: 'tr-TR',
+      timezoneId: 'Europe/Istanbul',
+      permissions: [],
+      extraHTTPHeaders: {
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+        'Accept-Language': 'tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7',
+        'Accept-Encoding': 'gzip, deflate, br',
+        'DNT': '1',
+        'Connection': 'keep-alive',
+        'Upgrade-Insecure-Requests': '1',
+        'Sec-Fetch-Dest': 'document',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'none',
+        'Sec-Fetch-User': '?1',
+        'Cache-Control': 'max-age=0'
+      }
     });
     
-    const page = await context.newPage();
+    // Bot tespitini engellemek için webdriver property'sini gizle
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, 'webdriver', {
+        get: () => false,
+      });
+      
+      // Chrome runtime'ı ekle
+      window.chrome = {
+        runtime: {}
+      };
+      
+      // Permissions API'yi mock'la
+      const originalQuery = window.navigator.permissions.query;
+      window.navigator.permissions.query = (parameters) => (
+        parameters.name === 'notifications' ?
+          Promise.resolve({ state: Notification.permission }) :
+          originalQuery(parameters)
+      );
+      
+      // Plugins ekle
+      Object.defineProperty(navigator, 'plugins', {
+        get: () => [1, 2, 3, 4, 5],
+      });
+      
+      // Languages ekle
+      Object.defineProperty(navigator, 'languages', {
+        get: () => ['tr-TR', 'tr', 'en-US', 'en'],
+      });
+    });
     
-    // Test HTML dosyasını yükle
+    page = await context.newPage();
+    
+    // Tesla sayfasını yükle - daha yavaş ve gerçekçi
     console.log(`[${new Date().toISOString()}] Test sayfası yükleniyor...`);
-    await page.goto(TEST_HTML_URL, {
+    
+    // Önce ana sayfaya git (bot tespitini azaltmak için)
+    try {
+      await page.goto('https://www.tesla.com', {
+        waitUntil: 'domcontentloaded',
+        timeout: 15000
+      });
+      await page.waitForTimeout(2000); // İnsan gibi bekle
+    } catch (err) {
+      console.log(`[${new Date().toISOString()}] Ana sayfa yüklenemedi, devam ediliyor...`);
+    }
+    
+    // Şimdi Model 3 sayfasına git
+    await page.goto(TEST_URL, {
       waitUntil: 'domcontentloaded',
       timeout: TIMEOUT
     });
     
-    // Sayfanın yüklenmesini bekle
-    await page.waitForTimeout(2000);
+    // Sayfanın tam yüklenmesini bekle
+    await page.waitForTimeout(3000);
+    
+    // React uygulamasının render edilmesini bekle
+    try {
+      await page.waitForSelector('body', { timeout: 10000 });
+      // React'in render etmesi için ek bekleme
+      await page.waitForTimeout(5000);
+    } catch (err) {
+      console.log(`[${new Date().toISOString()}] UYARI: Body element bulunamadı, devam ediliyor...`);
+      await page.waitForTimeout(5000);
+    }
     
     console.log(`\n[${new Date().toISOString()}] Test başlatılıyor...\n`);
+    
+    // Sayfa içeriğini debug için göster
+    const pageTitle = await page.title();
+    const pageContent = await page.textContent('body').catch(() => '');
+    const pageURL = page.url();
+    console.log(`[${new Date().toISOString()}] Sayfa başlığı: ${pageTitle}`);
+    console.log(`[${new Date().toISOString()}] Sayfa URL'i: ${pageURL}`);
+    
+    // Access Denied kontrolü
+    const isAccessDenied = pageTitle.toLowerCase().includes('access denied') || 
+                          pageContent.toLowerCase().includes('access denied') ||
+                          pageContent.toLowerCase().includes("you don't have permission") ||
+                          pageContent.toLowerCase().includes('reference #') ||
+                          pageURL.includes('errors.edgesuite.net');
+    
+    if (isAccessDenied) {
+      console.error('\n' + '='.repeat(60));
+      console.error('❌ ACCESS DENIED TESPİT EDİLDİ');
+      console.error('='.repeat(60));
+      console.error(`[${new Date().toISOString()}] Test URL: ${TEST_URL}`);
+      console.error(`[${new Date().toISOString()}] Sayfa Başlığı: ${pageTitle}`);
+      console.error(`[${new Date().toISOString()}] Sayfa URL: ${pageURL}`);
+      console.error(`[${new Date().toISOString()}] Durum: Bot tespit edildi - Tesla'nın bot koruması aktif`);
+      console.error('\n📋 Detaylar:');
+      console.error('  • Tesla sayfası otomatik tarayıcıları engelliyor');
+      console.error('  • Playwright/Chromium bot olarak algılandı');
+      console.error('  • Sayfa içeriği: "Access Denied" hatası');
+      console.error('\n💡 Çözüm Önerileri:');
+      console.error('  1. Farklı bir IP adresi/konum kullanın (VPN/Proxy)');
+      console.error('  2. Daha fazla bekleme süreleri ekleyin');
+      console.error('  3. Rotating proxy servisi kullanın');
+      console.error('  4. Manuel olarak tarayıcıda test edin');
+      console.error('  5. Sunucuda farklı bir IP ile test edin');
+      console.error('\n📊 Test Sonucu:');
+      console.error('  ❌ ACCESS DENIED - Bot koruması aktif');
+      console.error('  ⚠️  Gerçek sayfa içeriği kontrol edilemedi');
+      console.error('='.repeat(60) + '\n');
+      return false;
+    }
+    
+    // Tüm butonları bul ve listele
+    const allButtons = await page.locator('button, a[role="button"], a.button').all();
+    console.log(`[${new Date().toISOString()}] Toplam buton sayısı: ${allButtons.length}`);
+    
+    if (allButtons.length > 0) {
+      console.log(`[${new Date().toISOString()}] İlk 10 butonun metinleri:`);
+      for (let i = 0; i < Math.min(10, allButtons.length); i++) {
+        try {
+          const text = await allButtons[i].textContent();
+          const isVisible = await allButtons[i].isVisible().catch(() => false);
+          console.log(`  ${i + 1}. "${text?.trim() || '(boş)'}" - Görünür: ${isVisible}`);
+        } catch (err) {
+          console.log(`  ${i + 1}. (okunamadı)`);
+        }
+      }
+    }
     
     // Strateji 1: "Order" veya "Reserve" butonunu kontrol et (İngilizce + Türkçe)
     const orderButtonSelectors = [
       // İngilizce
       'button:has-text("Order")',
       'button:has-text("Reserve")',
+      'button:has-text("Custom Order")',
+      'button:has-text("Order Now")',
       'a:has-text("Order")',
       'a:has-text("Reserve")',
+      'a:has-text("Custom Order")',
+      'a:has-text("Order Now")',
       // Türkçe - HTML'de bulunan metinler
       'button:has-text("İnceleyin & Sipariş Verin")',
       'button:has-text("Sipariş Ver")',
@@ -83,10 +219,17 @@ async function testCheckerWithTestHTML() {
       // Genel buton class/id patterns (Tesla'nın yaygın kullandığı)
       'button.tds-btn--primary',
       'a.tds-btn--primary',
+      'button[class*="tds-btn"]',
+      'a[class*="tds-btn"]',
       '[class*="order-button"]',
       '[class*="reserve-button"]',
       '[id*="order"]',
-      '[id*="reserve"]'
+      '[id*="reserve"]',
+      // Model 3 için özel selector'lar
+      'button:has-text("Continue")',
+      'a:has-text("Continue")',
+      '[data-testid="order-button"]',
+      '[data-testid="reserve-button"]'
     ];
     
     let orderButtonFound = false;
@@ -143,7 +286,7 @@ async function testCheckerWithTestHTML() {
     ];
     
     let unavailableTextFound = false;
-    const pageContent = await page.textContent('body').catch(() => '');
+    // pageContent zaten yukarıda tanımlı
     const pageContentLower = pageContent.toLowerCase();
     
     console.log(`\n[${new Date().toISOString()}] Unavailable metinleri kontrol ediliyor...`);
@@ -232,10 +375,30 @@ async function testCheckerWithTestHTML() {
     
   } catch (error) {
     console.error(`[${new Date().toISOString()}] HATA: Test sırasında hata oluştu:`, error.message);
+    console.error(`[${new Date().toISOString()}] Stack trace:`, error.stack);
     return false;
   } finally {
+    // Kaynakları temizle
+    if (page) {
+      try {
+        await page.close();
+      } catch (closeError) {
+        // Page kapatma hatası önemsiz
+      }
+    }
+    if (context) {
+      try {
+        await context.close();
+      } catch (closeError) {
+        // Context kapatma hatası önemsiz
+      }
+    }
     if (browser) {
-      await browser.close();
+      try {
+        await browser.close();
+      } catch (closeError) {
+        // Browser kapatma hatası önemsiz
+      }
     }
   }
 }
